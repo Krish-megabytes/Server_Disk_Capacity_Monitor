@@ -1,45 +1,75 @@
 # Server Disk Capacity Monitor
 
-Reads daily disk/inode snapshots (CSV), evaluates capacity rules (JSON), and prints one line per alert.
+CLI for daily server disk/inode snapshots (CSV) and JSON alert rules.
+
+## Tests — review these before the implementation
+
+Run the included suite:
+
+    python -m unittest -v
+
+`test_alerts.py` has 31 tests for parsing, thresholds, hysteresis, gaps, streaks/forecasts, duplicates, inode
+state, sorting, CLI errors, and sample output.
 
 ## Run
-Python 3.8+, standard library only; nothing else to install.
+
+Python 3.8 or newer; standard library only, nothing else to install.
 
     python alerts.py
+    python alerts.py disk_usage.csv rules.json
 
-The included files run as-is; replace their paths with your CSV and JSON files. Alerts go to stdout as
-`date|rule_id|host|condition`; warnings/errors go to stderr. Exit codes: 0 success, 1 unusable input file,
-2 incorrect arguments. Running `python alerts.py` without arguments starts the interactive file-or-paste flow.
+Included CSV and JSON run as-is; replace their paths for your own data. Alerts print as
+`date|rule_id|host|condition`; warnings/errors go to stderr. Exit codes: 0 success, 1 input error, 2 wrong
+arguments. `python alerts.py` starts the interactive file-or-paste flow.
 
-## Decisions (D1-D13)
-Principle: reject invalid required data, preserve usable disk data when inode data is unknown, and keep
-doubtful-but-possible values with a warning.
+## Input format
 
-| ID | Choice |
-|---|---|
-| D1 | Calendar gaps break growth streaks and forecast/inode chains. |
-| D2 | Identical parsed host/day rows collapse; conflicting disk rows drop that day with a warning. |
-| D3 | Inode divergence starts armed and can fire on its first evaluable day, including after a gap. |
-| D4 | Forecast needs `lookback_days` transitions across `lookback_days + 1` consecutive days. |
-| D5 | Rules alert on false-to-true edges; gaps or unevaluable conditions re-arm them. Utilization alone has hysteresis, which survives gaps. |
-| D6 | Growth alerts once per unbroken run when the streak reaches its configured length; equality meets the minimum. |
-| D7 | Dates are strict `YYYY-MM-DD`; invalid required values skip a row. Invalid inode becomes unknown; `used_gb > total_gb` is kept with a warning. Header names and UTF-8 BOMs are supported. |
-| D8 | Resized disks need no special case: each day's capacity is used; growth compares `used_gb`. |
-| D9 | Invalid rules are skipped with warnings. Missing `hysteresis_pct` defaults to 0; distinct rules sharing an ID all run. |
-| D10 | Alerts sort by date, numeric IDs numerically, then other IDs as text, then host. |
-| D11 | Numbers use shortest practical form (`85.0` prints as `85`). |
-| D12 | Header-only CSV succeeds with no alerts; an empty/malformed file fails. |
-| D13 | Inode-only duplicate conflicts preserve disk data and set inode usage unknown, with a warning. |
+The CSV must contain these columns (order can vary):
+
+    date,host,used_gb,total_gb,inode_pct
+
+Rules are a JSON array. Each rule also needs `id`, `host`, and `type`. Use the included `rules.json` as a
+working example. Type-specific fields:
+
+- `utilization_pct`: `threshold_pct`; optional `hysteresis_pct` (defaults to 0).
+- `daily_growth_gb`: `min_delta_gb`, `streak_days`.
+- `days_to_full`: `lookback_days`, `max_days_left`.
+- `inode_divergence`: `min_gap_pct`.
+
+## Decisions we made
+
+These choices define how the monitor handles ambiguous or imperfect real-world data:
+
+- **Missing dates:** We do not fill gaps. A missing calendar day breaks growth streaks and forecast history.
+- **Forecast history:** We wait for `lookback_days + 1` consecutive dates before evaluating `days_to_full`.
+- **Alert re-arming:** Rules start armed and fire on a false-to-true transition. Gaps or unknown values re-arm
+  non-utilization rules. Utilization uses hysteresis, and its latch survives calendar gaps.
+- **Inode divergence:** It may alert on the first qualifying day, including the first day after a gap.
+- **Duplicate rows:** Identical parsed host/date rows collapse silently. Conflicting disk values discard that
+  host/date with one warning. If only inode values conflict, we keep disk data and mark inode usage unknown.
+- **Bad telemetry:** Dates must be strict `YYYY-MM-DD`. Blank hosts, missing/non-numeric/non-finite or negative
+  `used_gb`, and missing/non-numeric/non-finite or non-positive `total_gb` cause the row to be skipped.
+  Invalid/out-of-range inode usage is unknown, but disk data remains usable. We keep `used_gb > total_gb` with a warning.
+- **CSV headers:** We match by header name, ignoring case and surrounding spaces; UTF-8 BOMs are accepted.
+- **Bad rules:** We skip invalid rules with warnings; booleans and non-finite numbers are invalid. Missing
+  `hysteresis_pct` defaults to 0. Distinct rules may share an ID and still run.
+- **Growth:** A daily increase equal to `min_delta_gb` counts; an increase below it resets the streak. An alert
+  fires once when the configured streak length is reached.
+- **Resized disks:** We use each day's own `total_gb`; growth is measured from `used_gb`.
+- **Empty input:** A header-only CSV succeeds with no alerts. An empty or malformed file is an error.
+- **Output:** Alerts sort by date, numeric rule IDs, other IDs as text, then host. Whole-valued numbers omit `.0`.
 
 ## Assistant use and corrections
-Prompts, in brief: implement the PRD; switch to a terminal CLI; allow file or paste input separately for telemetry
-and rules; run it; explore deep edge cases; compare against a friend's implementation and tests. The assistant first
-took a web-UI direction, and its initial Windows launch/input flow did not meet the CLI requirement. Edge tests also
-exposed parsing, duplicate-row, and alert re-arming gaps. I removed the web UI, fixed the CLI and engine behavior to
-match the decisions above, and added regression tests. I checked the sample output and ran both the project's tests
-and the friend's 58-test suite.
+
+- **Prompts, in brief:** “Implement the PRD”; “use a CLI”; “let me load or paste each input separately”; “run it”;
+  “find hidden edge cases”; “check behavior against the requirements.”
+- **What went wrong:** An early version built a web UI instead of a CLI; Windows launch/input behavior also failed.
+  Edge tests found gaps in parsing, duplicates, and alert re-arming.
+- **What changed and why:** Removed the web UI, fixed CLI input/launch, and updated parsing, duplicate handling, and
+  alert state to match the requirements. Added regression tests to verify the behavior.
 
 ## Limitations
-Host names must match exactly; unmatched hosts produce no alerts. Forecast and inode rules have no hysteresis;
-if a condition becomes false and later true, they can alert again. The monitor evaluates only the supplied history
-and does not retain alert state between runs.
+
+- Host names must match exactly; unmatched hosts produce no alerts.
+- Forecast/inode rules have no hysteresis and can alert again after a false-to-true transition.
+- Only supplied history is evaluated; state is not retained between runs.
