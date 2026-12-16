@@ -5,8 +5,7 @@ Reads daily disk/inode snapshots (CSV), evaluates capacity rules (JSON), and pri
 ## Run
 Python 3.8+, standard library only; nothing else to install.
 
-    python alerts.py disk_usage.csv rules.json
-    python -m unittest -v
+    python alerts.py
 
 The included files run as-is; replace their paths with your CSV and JSON files. Alerts go to stdout as
 `date|rule_id|host|condition`; warnings/errors go to stderr. Exit codes: 0 success, 1 unusable input file,
