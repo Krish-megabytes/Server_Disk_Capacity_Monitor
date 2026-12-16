@@ -16,7 +16,6 @@ state, sorting, CLI errors, and sample output.
 Python 3.8 or newer; standard library only, nothing else to install.
 
     python alerts.py
-    python alerts.py disk_usage.csv rules.json
 
 Included CSV and JSON run as-is; replace their paths for your own data. Alerts print as
 `date|rule_id|host|condition`; warnings/errors go to stderr. Exit codes: 0 success, 1 input error, 2 wrong
